@@ -337,11 +337,12 @@ export default function SchoolMapCanvas({
       campus.starsMaterial.opacity = Math.max(0, (nightBlend - 0.35) * 1.4);
       campus.starsPoints.rotation.y = elapsed * 0.006;
 
-      // 2. Gentle waving Thai Flag animation
+      // 2. Gentle waving Thai Flag animation + live cars & students
       if (campus.flagMesh) {
         campus.flagMesh.rotation.y = Math.sin(elapsed * 2.8) * 0.14;
         campus.flagMesh.rotation.z = Math.cos(elapsed * 2.1) * 0.03;
       }
+      campus.updateTraffic(elapsed, delta, nightBlend);
 
       // 3. Smooth Camera Fly-To Damping
       const goal = cameraGoalRef.current;

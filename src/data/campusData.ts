@@ -194,7 +194,7 @@ export const CAMPUS_LOCATIONS: CampusLocation[] = [
     description:
       'สนามหญ้าฟุตบอลกลางแจ้งขนาดใหญ่พร้อมลานพื้นสีเทาโดยรอบ ใจกลางโรงเรียน',
     accentHex: '#22c55e',
-    position: [10.5, 0, -4.0],
+    position: [10.0, 0, -5.0],
     labelHeight: 4.5,
     cameraOffset: [-18, 20, 19],
     targetYOffset: 0.5,
@@ -209,7 +209,7 @@ export const CAMPUS_LOCATIONS: CampusLocation[] = [
     description:
       'ทางเดินมีหลังคาโค้งคลุมร่มรื่นกลางสวนต้นไม้ เชื่อมระหว่างลานเสาธงด้านหน้ากับอาคาร 4 ด้านหลัง',
     accentHex: '#db2777',
-    position: [-6.8, 0, -4.0],
+    position: [-6.8, 0, -4.5],
     labelHeight: 4.8,
     cameraOffset: [-13, 10, 14],
     targetYOffset: 1.2,
@@ -237,7 +237,7 @@ export const CAMPUS_LOCATIONS: CampusLocation[] = [
     category: 'facility',
     description: '',
     accentHex: '#0d9488',
-    position: [-15.5, 0, 3.5],
+    position: [-15.5, 0, 3.0],
     labelHeight: 6.8,
     cameraOffset: [-11, 10, 12],
     targetYOffset: 1.6,
@@ -252,7 +252,7 @@ export const CAMPUS_LOCATIONS: CampusLocation[] = [
     description:
       'สนามบาสเกตบอลฝั่งตะวันตกพร้อมหลังคาโดมโค้ง ใกล้โรงอาหาร 1 และลานเสาธง',
     accentHex: '#d97706',
-    position: [-15.0, 0, 15.8],
+    position: [-15.0, 0, 20.1],
     labelHeight: 6.8,
     cameraOffset: [-10, 10, 12],
     targetYOffset: 1.6,
@@ -267,7 +267,7 @@ export const CAMPUS_LOCATIONS: CampusLocation[] = [
     description:
       'สนามบาสเกตบอลฝั่งตะวันออกพร้อมหลังคาโดมโค้ง ข้างสวนหย่อมและเสาธงชาติ',
     accentHex: '#d97706',
-    position: [11.5, 0, 15.8],
+    position: [11.5, 0, 20.1],
     labelHeight: 6.8,
     cameraOffset: [10, 10, 12],
     targetYOffset: 1.6,
@@ -296,7 +296,7 @@ export const CAMPUS_LOCATIONS: CampusLocation[] = [
     description:
       'ลานเคารพธงชาติ ศาลาพักผ่อน และสวนดอกไม้สีชมพู-ขาว บริเวณหน้าอาคาร 2',
     accentHex: '#be185d',
-    position: [-2.0, 0, 15.8],
+    position: [-1.8, 0, 20.3],
     labelHeight: 8.6,
     cameraOffset: [-10, 10, 12],
     targetYOffset: 2.0,

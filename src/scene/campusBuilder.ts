@@ -24,6 +24,7 @@ export interface CampusSceneRefs {
   flagMesh: THREE.Mesh;
   starsPoints: THREE.Points;
   starsMaterial: THREE.PointsMaterial;
+  updateTraffic: (elapsed: number, delta: number, nightBlend: number) => void;
   disposables: {
     geometries: THREE.BufferGeometry[];
     materials: THREE.Material[];
@@ -366,53 +367,429 @@ export function buildCampusScene(maxAnisotropy: number, isSoftwareGl: boolean): 
   addFenceSegment(-46.5, -11.5, 0.45, 58);
   addFenceSegment(-46.5, 34.5, 0.45, 12);
 
-  // Perimeter Asphalt Road Loop (Zero Overlap with Courts or Buildings!)
-  // Inner Courtyard = X: [-24, +24], Z: [-21, +21]
-  // Road centerlines: Z = ±23.0, X = ±26.0 (width 4.0)
-  const addRoadStrip = (x: number, z: number, w: number, d: number) => {
-    const road = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(w, 0.06, d)), matRoad);
-    road.position.set(x, 0.03, z);
-    road.receiveShadow = true;
-    root.add(road);
-  };
-  addRoadStrip(0, -23.0, 56, 4.0); // North road (Z: -25..-21)
-  addRoadStrip(0, 23.0, 56, 4.0); // South road (Z: +21..+25)
-  addRoadStrip(-26.0, 0, 4.0, 50.0); // West road (X: -28..-24)
-  addRoadStrip(26.0, 0, 4.0, 50.0); // East road (X: +24..+28)
-  addRoadStrip(-37.0, 23.0, 19.0, 4.0); // Entrance driveway from Gate
+  // =========================================================================
+  // 1B. SMOOTH ROUNDED VEHICLE ROADS (GREY) & PEDESTRIAN WALKWAYS (LIGHT BLUE)
+  // =========================================================================
+  interface Waypoint {
+    x: number;
+    z: number;
+    r?: number;
+  }
 
-  // Road directional arrows
+  const sampleRoundedPath = (
+    waypoints: Waypoint[],
+    closed: boolean,
+    arcSteps = 12
+  ): THREE.Vector2[] => {
+    const n = waypoints.length;
+    const out: THREE.Vector2[] = [];
+    for (let i = 0; i < n; i++) {
+      const curr = waypoints[i];
+      const isEndpoint = !closed && (i === 0 || i === n - 1);
+      const radius = curr.r ?? 0;
+      if (isEndpoint || radius <= 0.05) {
+        out.push(new THREE.Vector2(curr.x, curr.z));
+        continue;
+      }
+      const prev = waypoints[(i - 1 + n) % n];
+      const next = waypoints[(i + 1) % n];
+      const pCurr = new THREE.Vector2(curr.x, curr.z);
+      const vIn = new THREE.Vector2(prev.x - curr.x, prev.z - curr.z);
+      const vOut = new THREE.Vector2(next.x - curr.x, next.z - curr.z);
+      const lenIn = vIn.length();
+      const lenOut = vOut.length();
+      if (lenIn < 1e-4 || lenOut < 1e-4) {
+        out.push(pCurr);
+        continue;
+      }
+      vIn.divideScalar(lenIn);
+      vOut.divideScalar(lenOut);
+
+      const dot = THREE.MathUtils.clamp(vIn.dot(vOut), -0.999, 0.999);
+      const angle = Math.acos(dot);
+      const halfAngle = angle / 2;
+      if (Math.abs(Math.sin(halfAngle)) < 1e-3) {
+        out.push(pCurr);
+        continue;
+      }
+
+      const maxDist = Math.min(lenIn, lenOut) * 0.46;
+      const tanDist = Math.min(radius / Math.tan(halfAngle), maxDist);
+      const effR = tanDist * Math.tan(halfAngle);
+
+      const tStart = pCurr.clone().addScaledVector(vIn, tanDist);
+      const tEnd = pCurr.clone().addScaledVector(vOut, tanDist);
+
+      const bisector = vIn.clone().add(vOut).normalize();
+      const centerDist = effR / Math.sin(halfAngle);
+      const center = pCurr.clone().addScaledVector(bisector, centerDist);
+
+      const aStart = Math.atan2(tStart.y - center.y, tStart.x - center.x);
+      let aEnd = Math.atan2(tEnd.y - center.y, tEnd.x - center.x);
+      let diff = aEnd - aStart;
+      while (diff > Math.PI) diff -= Math.PI * 2;
+      while (diff < -Math.PI) diff += Math.PI * 2;
+      aEnd = aStart + diff;
+
+      for (let s = 0; s <= arcSteps; s++) {
+        const a = aStart + (diff * s) / arcSteps;
+        out.push(new THREE.Vector2(center.x + Math.cos(a) * effR, center.y + Math.sin(a) * effR));
+      }
+    }
+    return out;
+  };
+
+  const getPathNormals = (pts: THREE.Vector2[], closed: boolean): THREE.Vector2[] => {
+    const n = pts.length;
+    const normals: THREE.Vector2[] = [];
+    for (let i = 0; i < n; i++) {
+      const prev = pts[(i - 1 + n) % n];
+      const next = pts[(i + 1) % n];
+      let tx = 0;
+      let tz = 0;
+      if (!closed && i === 0) {
+        tx = next.x - pts[i].x;
+        tz = next.y - pts[i].y;
+      } else if (!closed && i === n - 1) {
+        tx = pts[i].x - prev.x;
+        tz = pts[i].y - prev.y;
+      } else {
+        const d1x = pts[i].x - prev.x;
+        const d1z = pts[i].y - prev.y;
+        const l1 = Math.hypot(d1x, d1z) || 1;
+        const d2x = next.x - pts[i].x;
+        const d2z = next.y - pts[i].y;
+        const l2 = Math.hypot(d2x, d2z) || 1;
+        tx = d1x / l1 + d2x / l2;
+        tz = d1z / l1 + d2z / l2;
+      }
+      const tl = Math.hypot(tx, tz) || 1;
+      normals.push(new THREE.Vector2(-tz / tl, tx / tl));
+    }
+    return normals;
+  };
+
+  const createRibbonGeometry = (
+    pts: THREE.Vector2[],
+    width: number,
+    y: number,
+    closed: boolean,
+    lateralOffset = 0
+  ): THREE.BufferGeometry => {
+    const normals = getPathNormals(pts, closed);
+    const n = pts.length;
+    const count = closed ? n + 1 : n;
+    const halfW = width / 2;
+
+    const positions = new Float32Array(count * 2 * 3);
+    const upNormals = new Float32Array(count * 2 * 3);
+    const indices: number[] = [];
+
+    for (let i = 0; i < count; i++) {
+      const idx = i % n;
+      const p = pts[idx];
+      const nm = normals[idx];
+
+      const lx = p.x + nm.x * (lateralOffset - halfW);
+      const lz = p.y + nm.y * (lateralOffset - halfW);
+      const rx = p.x + nm.x * (lateralOffset + halfW);
+      const rz = p.y + nm.y * (lateralOffset + halfW);
+
+      const vi = i * 6;
+      positions[vi] = lx;
+      positions[vi + 1] = y;
+      positions[vi + 2] = lz;
+      positions[vi + 3] = rx;
+      positions[vi + 4] = y;
+      positions[vi + 5] = rz;
+
+      upNormals[vi + 1] = 1;
+      upNormals[vi + 4] = 1;
+
+      if (i < count - 1) {
+        const a = i * 2;
+        const b = a + 1;
+        const c = a + 2;
+        const d = a + 3;
+        indices.push(a, b, c, b, d, c);
+      }
+    }
+
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+    geo.setAttribute('normal', new THREE.BufferAttribute(upNormals, 3));
+    geo.setIndex(indices);
+    return trackGeo(geo);
+  };
+
+  const createPathSampler = (pts: THREE.Vector2[], closed: boolean) => {
+    const segCount = closed ? pts.length : pts.length - 1;
+    const cumLen: number[] = [0];
+    let total = 0;
+    for (let i = 0; i < segCount; i++) {
+      const a = pts[i];
+      const b = pts[(i + 1) % pts.length];
+      total += a.distanceTo(b);
+      cumLen.push(total);
+    }
+    const sample = (dist: number) => {
+      let d = dist % total;
+      if (d < 0) d += total;
+      let lo = 0;
+      let hi = segCount - 1;
+      while (lo < hi) {
+        const mid = (lo + hi) >> 1;
+        if (cumLen[mid + 1] < d) lo = mid + 1;
+        else hi = mid;
+      }
+      const segLen = Math.max(1e-5, cumLen[lo + 1] - cumLen[lo]);
+      const t = (d - cumLen[lo]) / segLen;
+      const a = pts[lo];
+      const b = pts[(lo + 1) % pts.length];
+      const x = a.x + (b.x - a.x) * t;
+      const z = a.y + (b.y - a.y) * t;
+      const dx = b.x - a.x;
+      const dz = b.y - a.y;
+      return { x, z, angle: Math.atan2(dx, dz) };
+    };
+    return { total, sample };
+  };
+
+  const matPedestrianBlue = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: 0x38bdf8,
+      roughness: 0.72,
+      metalness: 0.02,
+      side: THREE.DoubleSide,
+    })
+  );
+  const matPedestrianEdge = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: 0xf0f9ff,
+      roughness: 0.65,
+      side: THREE.DoubleSide,
+    })
+  );
+  const matRoadLineWhite = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: 0xf8fafc,
+      roughness: 0.7,
+      side: THREE.DoubleSide,
+    })
+  );
+  const matRoadSurface = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: 0x64748b,
+      roughness: 0.88,
+      metalness: 0.0,
+      side: THREE.DoubleSide,
+    })
+  );
+
+  const addDashedCenterline = (
+    pts: THREE.Vector2[],
+    closed: boolean,
+    y: number,
+    dashLen = 1.4,
+    gapLen = 1.3,
+    lineW = 0.14,
+    mat: THREE.Material = matRoadLineWhite
+  ) => {
+    const sampler = createPathSampler(pts, closed);
+    const step = dashLen + gapLen;
+    const count = Math.floor(sampler.total / step);
+    const dashGeo = trackGeo(new THREE.PlaneGeometry(lineW, dashLen));
+    dashGeo.rotateX(-Math.PI / 2);
+    const inst = new THREE.InstancedMesh(dashGeo, mat, count);
+    const dObj = new THREE.Object3D();
+    for (let i = 0; i < count; i++) {
+      const s = sampler.sample(i * step + dashLen * 0.5);
+      dObj.position.set(s.x, y, s.z);
+      dObj.rotation.set(0, s.angle, 0);
+      dObj.updateMatrix();
+      inst.setMatrixAt(i, dObj.matrix);
+    }
+    inst.instanceMatrix.needsUpdate = true;
+    inst.computeBoundingSphere();
+    root.add(inst);
+  };
+
+  const addRoundedRoad = (pts: THREE.Vector2[], width: number, closed: boolean, yBase = 0.045) => {
+    const roadMesh = new THREE.Mesh(
+      createRibbonGeometry(pts, width, yBase, closed),
+      matRoadSurface
+    );
+    roadMesh.receiveShadow = true;
+    root.add(roadMesh);
+
+    // Crisp white edge lines on both sides
+    const edgeOffset = width / 2 - 0.14;
+    [-edgeOffset, edgeOffset].forEach((off) => {
+      const edge = new THREE.Mesh(
+        createRibbonGeometry(pts, 0.12, yBase + 0.005, closed, off),
+        matRoadLineWhite
+      );
+      edge.receiveShadow = true;
+      root.add(edge);
+    });
+  };
+
+  const addRoundedWalkway = (
+    pts: THREE.Vector2[],
+    width: number,
+    closed: boolean,
+    yBase = 0.052
+  ) => {
+    const walkMesh = new THREE.Mesh(
+      createRibbonGeometry(pts, width, yBase, closed),
+      matPedestrianBlue
+    );
+    walkMesh.receiveShadow = true;
+    root.add(walkMesh);
+  };
+
+  const dedupePoints = (pts: THREE.Vector2[], closed: boolean): THREE.Vector2[] => {
+    const out: THREE.Vector2[] = [];
+    for (const p of pts) {
+      if (out.length === 0 || out[out.length - 1].distanceTo(p) > 0.05) {
+        out.push(p);
+      }
+    }
+    if (closed && out.length > 2 && out[out.length - 1].distanceTo(out[0]) < 0.05) {
+      out.pop();
+    }
+    return out;
+  };
+
+  // --- 1) GREY CAR ROAD (curves right along the Football Field oval + smooth rounded corners) ---
+  const ovalCx = 10.0;
+  const ovalCz = 0.44;
+  const ovalRoadRx = 12.8; // East tangent at X = 22.8
+  const ovalRoadRz = 13.6; // South apex at Z = 14.04 (clear of Basketball 2 at 17.0)
+  const footballArcPts: THREE.Vector2[] = [];
+  const arcEndAngle = THREE.MathUtils.degToRad(108);
+  const ovalArcSteps = 22;
+  for (let i = 0; i <= ovalArcSteps; i++) {
+    const a = (arcEndAngle * i) / ovalArcSteps;
+    footballArcPts.push(
+      new THREE.Vector2(ovalCx + Math.cos(a) * ovalRoadRx, ovalCz + Math.sin(a) * ovalRoadRz)
+    );
+  }
+  // Smooth C1 cubic Bezier transition from the oval curve into the straight inner road Z = 12.8
+  const bendCurve = new THREE.CubicBezierCurve(
+    footballArcPts[footballArcPts.length - 1].clone(),
+    new THREE.Vector2(4.2, 12.8),
+    new THREE.Vector2(2.5, 12.8),
+    new THREE.Vector2(0.6, 12.8)
+  );
+  const bendPts = bendCurve.getPoints(10).slice(1);
+
+  const westNorthEastPts = sampleRoundedPath(
+    [
+      { x: 0.6, z: 12.8 },
+      { x: -24.8, z: 12.8, r: 3.6 },  // SW junction meeting gate curve
+      { x: -24.8, z: -21.8, r: 4.2 }, // NW rounded corner
+      { x: 22.8, z: -21.8, r: 4.4 },  // NE rounded corner
+      { x: 22.8, z: ovalCz },         // Tangent entry into football field oval curve
+    ],
+    false,
+    16
+  );
+
+  const carLoopPts = dedupePoints(
+    [...westNorthEastPts, ...footballArcPts.slice(1), ...bendPts],
+    true
+  );
+  addRoundedRoad(carLoopPts, 3.2, true, 0.045);
+  addDashedCenterline(carLoopPts, true, 0.068, 1.35, 1.35, 0.13);
+
+  // Curved Main Gate entrance/exit driveway merging smoothly into West Road at X = -24.8
+  // Distinct Y layer (+polygonOffset on crosswalks) prevents any z-fighting flicker at the junction
+  const gateRoadWaypoints: Waypoint[] = [
+    { x: -50.5, z: 22.0 },
+    { x: -24.8, z: 22.0, r: 6.4 },
+    { x: -24.8, z: 8.4 },
+  ];
+  const gateRoadPts = dedupePoints(sampleRoundedPath(gateRoadWaypoints, false, 16), false);
+  addRoundedRoad(gateRoadPts, 3.2, false, 0.036);
+  addDashedCenterline(gateRoadPts, false, 0.042, 1.2, 1.2, 0.12);
+
+  // Flush T-junction asphalt fill strictly inside the white outer edge lines (hides crossing border line)
+  const junctionFill = new THREE.Mesh(
+    trackGeo(new THREE.PlaneGeometry(2.76, 6.2)),
+    matRoadSurface
+  );
+  junctionFill.rotation.x = -Math.PI / 2;
+  junctionFill.position.set(-24.8, 0.056, 12.2);
+  junctionFill.receiveShadow = true;
+  root.add(junctionFill);
+
+  // --- 2) CLEAN BRIGHT LIGHT-BLUE PEDESTRIAN WALKWAYS (NO road lines, concentric parallel corners!) ---
+  // Offset by exact 3.6m outside grey road on West (-28.4), North (-25.4), and East (+26.4)
+  // Concentric radii: NW = 4.2 + 3.6 = 7.8, NE = 4.4 + 3.6 = 8.0
+  const outerWalkWaypoints: Waypoint[] = [
+    { x: -28.4, z: 16.5 },          // Parallel to West road beside Playground
+    { x: -28.4, z: -25.4, r: 7.8 }, // Concentric NW rounded corner (exact parallel to car road!)
+    { x: 26.4, z: -25.4, r: 8.0 },  // Concentric NE rounded corner (exact parallel to car road!)
+    { x: 26.4, z: 25.4, r: 4.2 },   // Continues straight past football curve to SE corner (Bldg 6)
+    { x: -45.5, z: 25.4 },          // Parallel to gate driveway along Co-op, Bldg 2, Canteen 1
+  ];
+  const outerWalkPts = dedupePoints(sampleRoundedPath(outerWalkWaypoints, false, 18), false);
+  addRoundedWalkway(outerWalkPts, 1.9, false, 0.055);
+
+  // Central Cover Way blue pedestrian spine (X = -6.8), broken cleanly at the 2 grey road crossings
+  const coverSegNorth = [new THREE.Vector2(-6.8, -25.4), new THREE.Vector2(-6.8, -23.4)];
+  const coverSegMid = [new THREE.Vector2(-6.8, -20.2), new THREE.Vector2(-6.8, 11.2)];
+  const coverSegSouth = [new THREE.Vector2(-6.8, 14.4), new THREE.Vector2(-6.8, 25.4)];
+  addRoundedWalkway(coverSegNorth, 2.1, false, 0.055);
+  addRoundedWalkway(coverSegMid, 2.2, false, 0.055);
+  addRoundedWalkway(coverSegSouth, 2.1, false, 0.055);
+
+  // --- 3) EXACTLY TWO HORIZONTAL ZEBRA CROSSWALKS (Cover Way <-> Kindergarten Hall & Cover Way <-> Bldg 2) ---
+  const crosswalkTex = trackTex(createCrosswalkTexture(maxAnisotropy));
+  const crosswalkMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      map: crosswalkTex,
+      roughness: 0.85,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+    })
+  );
+  const crosswalkGeo = trackGeo(new THREE.PlaneGeometry(3.25, 2.6));
+  crosswalkGeo.rotateX(-Math.PI / 2);
+  crosswalkGeo.rotateY(Math.PI / 2); // Horizontal zebra stripes stepping across the crossing
+  [-21.8, 12.8].forEach((cz) => {
+    const cw = new THREE.Mesh(crosswalkGeo, crosswalkMat);
+    cw.position.set(-6.8, 0.082, cz);
+    cw.receiveShadow = true;
+    root.add(cw);
+  });
+
+  // Unused edge material reference kept clean
+  void matPedestrianEdge;
+
+  // Subtle directional arrows on the grey vehicle road
   const arrowShape = new THREE.Shape();
-  arrowShape.moveTo(0.55, 0);
-  arrowShape.lineTo(-0.3, -0.35);
-  arrowShape.lineTo(-0.15, 0);
-  arrowShape.lineTo(-0.3, 0.35);
+  arrowShape.moveTo(0.46, 0);
+  arrowShape.lineTo(-0.26, -0.3);
+  arrowShape.lineTo(-0.12, 0);
+  arrowShape.lineTo(-0.26, 0.3);
   arrowShape.closePath();
   const arrowGeo = trackGeo(new THREE.ShapeGeometry(arrowShape));
   arrowGeo.rotateX(-Math.PI / 2);
-  const arrowMat = trackMat(new THREE.MeshBasicMaterial({ color: 0xffffff }));
+  const arrowMat = trackMat(new THREE.MeshBasicMaterial({ color: 0xe2e8f0 }));
   const arrowPositions: [number, number, number][] = [
-    [-16, -23.0, 0],
-    [-4, -23.0, 0],
-    [8, -23.0, 0],
-    [18, -23.0, 0],
-    [26.0, -14, -Math.PI / 2],
-    [26.0, -2, -Math.PI / 2],
-    [26.0, 10, -Math.PI / 2],
-    [18, 23.0, Math.PI],
-    [6, 23.0, Math.PI],
-    [-4, 23.0, Math.PI],
-    [-16, 23.0, Math.PI],
-    [-26.0, 14, Math.PI / 2],
-    [-26.0, 0, Math.PI / 2],
-    [-26.0, -14, Math.PI / 2],
-    [-33, 23.0, 0],
-    [-40, 23.0, 0],
+    [-16, -21.8, 0],
+    [8, -21.8, 0],
+    [22.8, -8, -Math.PI / 2],
+    [-15, 12.8, Math.PI],
+    [-24.8, -5, Math.PI / 2],
+    [-38, 22.0, 0],
   ];
   const arrowInstanced = new THREE.InstancedMesh(arrowGeo, arrowMat, arrowPositions.length);
   const dummy = new THREE.Object3D();
   arrowPositions.forEach(([ax, az, rotY], idx) => {
-    dummy.position.set(ax, 0.08, az);
+    dummy.position.set(ax, 0.068, az);
     dummy.rotation.set(0, rotY, 0);
     dummy.scale.set(1, 1, 1);
     dummy.updateMatrix();
@@ -422,23 +799,8 @@ export function buildCampusScene(maxAnisotropy: number, isSoftwareGl: boolean): 
   arrowInstanced.computeBoundingSphere();
   root.add(arrowInstanced);
 
-  // Zebra Crosswalks at North & South ends of Cover Way
-  const crosswalkTex = trackTex(createCrosswalkTexture(maxAnisotropy));
-  const crosswalkMat = trackMat(
-    new THREE.MeshStandardMaterial({
-      map: crosswalkTex,
-      roughness: 0.85,
-      polygonOffset: true,
-      polygonOffsetFactor: -1,
-    })
-  );
-  [-23.0, 23.0].forEach((cz) => {
-    const cw = new THREE.Mesh(trackGeo(new THREE.PlaneGeometry(4.2, 3.6)), crosswalkMat);
-    cw.rotation.x = -Math.PI / 2;
-    cw.position.set(-6.8, 0.075, cz);
-    cw.receiveShadow = true;
-    root.add(cw);
-  });
+  // Subtle helper reference kept unused by old code
+  void matRoad;
 
   // =========================================================================
   // 2. MODERN 2-STORY SCHOOL BUILDINGS WITH BALCONIES (อาคาร 3, 4, 5)
@@ -1322,8 +1684,8 @@ export function buildCampusScene(maxAnisotropy: number, isSoftwareGl: boolean): 
         alphaTest: 0.2,
       })
     );
-    const trackW = 22.8;
-    const trackL = 31.5;
+    const trackW = 21.0;
+    const trackL = 28.8;
 
     const trackPad = new THREE.Mesh(
       trackGeo(new THREE.PlaneGeometry(trackW, trackL)),
@@ -1343,7 +1705,7 @@ export function buildCampusScene(maxAnisotropy: number, isSoftwareGl: boolean): 
         polygonOffsetFactor: -1,
       })
     );
-    const pitch = new THREE.Mesh(trackGeo(new THREE.PlaneGeometry(15.2, 23.8)), pitchMat);
+    const pitch = new THREE.Mesh(trackGeo(new THREE.PlaneGeometry(14.0, 21.8)), pitchMat);
     pitch.rotation.x = -Math.PI / 2;
     pitch.position.y = 0.08;
     pitch.receiveShadow = true;
@@ -1367,15 +1729,15 @@ export function buildCampusScene(maxAnisotropy: number, isSoftwareGl: boolean): 
       gGroup.position.set(0, 0.08, gz);
       group.add(gGroup);
     };
-    addGoal(-10.9);
-    addGoal(10.9);
+    addGoal(-10.0);
+    addGoal(10.0);
 
     // 4 Stadium Floodlight Towers
     const towerCorners: [number, number][] = [
-      [-10.4, -14.2],
-      [10.4, -14.2],
-      [-10.4, 14.2],
-      [10.4, 14.2],
+      [-9.5, -12.8],
+      [9.5, -12.8],
+      [-9.5, 12.8],
+      [9.5, 12.8],
     ];
     towerCorners.forEach(([tx, tz]) => {
       const pole = new THREE.Mesh(
@@ -1406,7 +1768,7 @@ export function buildCampusScene(maxAnisotropy: number, isSoftwareGl: boolean): 
     const group = new THREE.Group();
     group.position.set(...loc.position);
     const w = 7.2;
-    const d = 11.4;
+    const d = 10.8;
 
     const tex = trackTex(createVolleyballTexture(maxAnisotropy));
     const mat = trackMat(new THREE.MeshStandardMaterial({ map: tex, roughness: 0.85 }));
@@ -1435,7 +1797,7 @@ export function buildCampusScene(maxAnisotropy: number, isSoftwareGl: boolean): 
     net.position.set(0, 1.15, 0);
     group.add(net);
 
-    // Smooth curved dome roof covering the volleyball court!
+    // Smooth curved dome roof covering the court!
     addSmoothDomeCanopy(group, w + 0.6, d + 0.6, 3.4, true);
 
     setShadows(group, true, true);
@@ -1446,7 +1808,7 @@ export function buildCampusScene(maxAnisotropy: number, isSoftwareGl: boolean): 
     const group = new THREE.Group();
     group.position.set(...loc.position);
     const w = 7.2;
-    const d = 11.4;
+    const d = 10.8;
 
     const tex = trackTex(createFutsalTexture(maxAnisotropy));
     const mat = trackMat(new THREE.MeshStandardMaterial({ map: tex, roughness: 0.85 }));
@@ -1455,13 +1817,13 @@ export function buildCampusScene(maxAnisotropy: number, isSoftwareGl: boolean): 
     court.receiveShadow = true;
     group.add(court);
 
-    [-4.9, 4.9].forEach((gz) => {
+    [-4.6, 4.6].forEach((gz) => {
       const frame = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(2.0, 0.9, 0.5)), matWhiteWall);
       frame.position.set(0, 0.52, gz);
       group.add(frame);
     });
 
-    // Smooth curved dome roof covering the futsal court!
+    // Smooth curved dome roof covering the court!
     addSmoothDomeCanopy(group, w + 0.6, d + 0.6, 3.4, true);
 
     setShadows(group, true, true);
@@ -1471,8 +1833,8 @@ export function buildCampusScene(maxAnisotropy: number, isSoftwareGl: boolean): 
   const buildBasketballCourt = (loc: CampusLocation) => {
     const group = new THREE.Group();
     group.position.set(...loc.position);
-    const w = 11.0;
-    const d = 6.2;
+    const w = 10.6;
+    const d = 5.6;
 
     const tex = trackTex(createBasketballTexture(maxAnisotropy));
     const mat = trackMat(new THREE.MeshStandardMaterial({ map: tex, roughness: 0.82 }));
@@ -1481,7 +1843,7 @@ export function buildCampusScene(maxAnisotropy: number, isSoftwareGl: boolean): 
     court.receiveShadow = true;
     group.add(court);
 
-    [-4.8, 4.8].forEach((hx) => {
+    [-4.5, 4.5].forEach((hx) => {
       const dir = hx < 0 ? 1 : -1;
       const pole = new THREE.Mesh(
         trackGeo(new THREE.CylinderGeometry(0.09, 0.11, 2.1, 8)),
@@ -1513,9 +1875,9 @@ export function buildCampusScene(maxAnisotropy: number, isSoftwareGl: boolean): 
   const buildCoverWay = (loc: CampusLocation) => {
     const group = new THREE.Group();
     group.position.set(...loc.position);
-    const len = 30.0;
+    const len = 28.0;
 
-    const path = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(3.2, 0.1, len)), matSidewalk);
+    const path = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(2.6, 0.06, len)), matPedestrianBlue);
     path.position.y = 0.05;
     path.receiveShadow = true;
     group.add(path);
@@ -1605,12 +1967,12 @@ export function buildCampusScene(maxAnisotropy: number, isSoftwareGl: boolean): 
     addContactShadow(group, 7.5, 6.5);
 
     const step1 = new THREE.Mesh(
-      trackGeo(new THREE.CylinderGeometry(2.6, 2.9, 0.35, 16)),
+      trackGeo(new THREE.CylinderGeometry(2.2, 2.45, 0.35, 16)),
       matPastelPink
     );
     step1.position.y = 0.175;
     const step2 = new THREE.Mesh(
-      trackGeo(new THREE.CylinderGeometry(1.9, 2.1, 0.35, 16)),
+      trackGeo(new THREE.CylinderGeometry(1.6, 1.8, 0.35, 16)),
       matWhiteWall
     );
     step2.position.y = 0.525;
@@ -1640,28 +2002,28 @@ export function buildCampusScene(maxAnisotropy: number, isSoftwareGl: boolean): 
     flagMesh.position.set(0.06, 6.9, 0);
     group.add(flagMesh);
 
-    // Cute garden gazebo
+    // Cute garden gazebo tucked cleanly beside the flagpole (clear of the new road at Z = 12.8)
     const gazeboBase = new THREE.Mesh(
-      trackGeo(new THREE.CylinderGeometry(1.4, 1.5, 0.25, 12)),
+      trackGeo(new THREE.CylinderGeometry(1.15, 1.25, 0.24, 12)),
       matSidewalk
     );
-    gazeboBase.position.set(0, 0.125, -3.4);
+    gazeboBase.position.set(0, 0.12, -2.75);
     group.add(gazeboBase);
     for (let i = 0; i < 6; i++) {
       const a = (i / 6) * Math.PI * 2;
-      const gp = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.07, 0.07, 2.0, 8)), matWhiteWall);
-      gp.position.set(Math.cos(a) * 1.15, 1.1, -3.4 + Math.sin(a) * 1.15);
+      const gp = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.06, 0.06, 1.9, 8)), matWhiteWall);
+      gp.position.set(Math.cos(a) * 0.96, 1.05, -2.75 + Math.sin(a) * 0.96);
       group.add(gp);
     }
     const gazeboRoof = new THREE.Mesh(
-      trackGeo(new THREE.SphereGeometry(1.65, 20, 12, 0, Math.PI * 2, 0, Math.PI * 0.45)),
+      trackGeo(new THREE.SphereGeometry(1.38, 20, 12, 0, Math.PI * 2, 0, Math.PI * 0.45)),
       matSkyAccent
     );
-    gazeboRoof.position.set(0, 1.85, -3.4);
+    gazeboRoof.position.set(0, 1.8, -2.75);
     group.add(gazeboRoof);
 
     setShadows(group, true, true);
-    registerLocation(loc.id, group, [6.2, 8.2, 7.8]);
+    registerLocation(loc.id, group, [5.8, 8.2, 6.8]);
     return flagMesh;
   };
 
@@ -1669,16 +2031,17 @@ export function buildCampusScene(maxAnisotropy: number, isSoftwareGl: boolean): 
     const group = new THREE.Group();
     group.position.set(...loc.position);
 
-    [-2.6, 2.6].forEach((gz) => {
-      const p = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(1.1, 4.0, 1.1)), matWhiteWall);
-      p.position.set(0, 2.0, gz);
+    // Widen gate slightly so both the grey car driveway (Z=22.0) and blue pedestrian path (Z=25.4) pass cleanly
+    [-3.2, 3.8].forEach((gz) => {
+      const p = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(1.1, 4.1, 1.1)), matWhiteWall);
+      p.position.set(0, 2.05, gz);
       const cap = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(1.3, 0.35, 1.3)), matRoseRoof);
-      cap.position.set(0, 4.18, gz);
+      cap.position.set(0, 4.25, gz);
       group.add(p, cap);
     });
 
-    const archBeam = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(1.0, 1.1, 6.4)), matSoftPinkRoof);
-    archBeam.position.set(0, 4.1, 0);
+    const archBeam = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(1.0, 1.1, 8.2)), matSoftPinkRoof);
+    archBeam.position.set(0, 4.18, 0.3);
     group.add(archBeam);
 
     const signTex = trackTex(
@@ -1691,18 +2054,18 @@ export function buildCampusScene(maxAnisotropy: number, isSoftwareGl: boolean): 
       )
     );
     const signMat = trackMat(new THREE.MeshStandardMaterial({ map: signTex, roughness: 0.4 }));
-    const sign = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(1.15, 0.95, 4.8)), signMat);
-    sign.position.set(0, 4.1, 0);
+    const sign = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(1.15, 0.95, 5.4)), signMat);
+    sign.position.set(0, 4.18, 0.3);
     group.add(sign);
 
     const booth = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(2.0, 2.2, 2.0)), matWhiteWall);
-    booth.position.set(2.5, 1.1, -3.5);
+    booth.position.set(2.5, 1.1, -4.6);
     const boothRoof = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(2.4, 0.3, 2.4)), matRoseRoof);
-    boothRoof.position.set(2.5, 2.35, -3.5);
+    boothRoof.position.set(2.5, 2.35, -4.6);
     group.add(booth, boothRoof);
 
     setShadows(group, true, true);
-    registerLocation(loc.id, group, [5.5, 5.2, 8.2]);
+    registerLocation(loc.id, group, [5.5, 5.2, 9.6]);
   };
 
   // =========================================================================
@@ -1777,22 +2140,24 @@ export function buildCampusScene(maxAnisotropy: number, isSoftwareGl: boolean): 
   // 11. LOW-POLY TREES (STRICTLY CLEAR OF ROADS, COURTS & WIDER FOOTBALL FIELD)
   // =========================================================================
   const treeCoords: [number, number, boolean][] = [];
-  // Left & Right tree rows flanking Cover Way (X = -10.3 & -3.2, Z: -18..+10)
-  for (let z = -17.5; z <= 9.5; z += 3.3) {
+  // Left & Right tree rows flanking Cover Way (X = -10.3 & -3.2, clear of both roads)
+  for (let z = -17.5; z <= 8.5; z += 3.3) {
     treeCoords.push([-10.3, z, Math.abs(z) % 6 < 2]);
     treeCoords.push([-3.2, z, Math.abs(z + 3) % 6 < 2]);
   }
-  // Tree row west of Volleyball & Futsal domes (X = -21.6, clear of West Road at -24!)
-  for (let z = -16.5; z <= 9.5; z += 3.6) {
-    treeCoords.push([-21.6, z, z > 0]);
+  // Tree row west of Futsal & Multipurpose domes (X = -21.4, clear of West Road at -23.2!)
+  for (let z = -16.0; z <= 8.0; z += 3.6) {
+    treeCoords.push([-21.4, z, z > 0]);
   }
-  // Corner trees east of the enlarged Football Field (X = +22.6, outside oval corners & clear of East Road +24)
-  [-19.0, -15.5, 8.5, 11.8].forEach((tz, idx) => {
-    treeCoords.push([22.5, tz, idx % 2 === 0]);
-  });
-  // Trees framing garden & Flagpole at Z = 11.8
-  [-4.5, 1.0].forEach((x, idx) => {
-    treeCoords.push([x, 11.8, idx % 2 === 0]);
+  // Corner trees in grass pockets beside Flagpole (clear of new road Z=12.8 & blue walk Z=25.4)
+  [
+    [3.2, 18.6],
+    [3.2, 22.4],
+    [-4.8, 22.4],
+    [19.4, -17.6],
+    [19.2, 7.6],
+  ].forEach(([tx, tz], idx) => {
+    treeCoords.push([tx, tz, idx % 2 === 0]);
   });
   // Decorative outer perimeter trees (outside fence at Z = ±43)
   for (let i = -40; i <= 40; i += 8) {
@@ -1841,25 +2206,24 @@ export function buildCampusScene(maxAnisotropy: number, isSoftwareGl: boolean): 
   root.add(trunkInst, canopyInst);
 
   // =========================================================================
-  // 12. STREET LAMPS (STRICTLY ON SIDEWALK CURBS ALONG ROADS)
+  // 12. STREET LAMPS (STRICTLY ON GRASS/CURB STRIPS CLEAR OF ROADS & WALKWAYS)
   // =========================================================================
   const lampCoords: [number, number, number][] = [
-    [-18, -20.5, 0],
-    [-4, -20.5, 0],
-    [9, -20.5, 0],
-    [20, -20.5, 0],
-    [28.5, -12, -Math.PI / 2],
-    [28.5, 0, -Math.PI / 2],
-    [28.5, 12, -Math.PI / 2],
-    [18, 20.5, Math.PI],
-    [6, 20.5, Math.PI],
-    [-6, 20.5, Math.PI],
-    [-18, 20.5, Math.PI],
-    [-28.5, 12, Math.PI / 2],
-    [-28.5, 0, Math.PI / 2],
-    [-28.5, -12, Math.PI / 2],
-    [-38, 20.5, 0],
-    [-34, 25.5, Math.PI],
+    [-18, -23.9, Math.PI],
+    [-1, -23.9, Math.PI],
+    [11, -23.9, Math.PI],
+    [24.9, -12, Math.PI / 2],
+    [24.9, 0, Math.PI / 2],
+    [24.9, 12, Math.PI / 2],
+    [18, 24.0, 0],
+    [4, 24.0, 0],
+    [-11, 24.0, 0],
+    [-16, 15.2, 0],
+    [-1, 15.2, 0],
+    [-26.9, 6, -Math.PI / 2],
+    [-26.9, -6, -Math.PI / 2],
+    [-26.9, -16, -Math.PI / 2],
+    [-36, 24.0, 0],
   ];
 
   const poleGeo = trackGeo(new THREE.CylinderGeometry(0.06, 0.09, 2.8, 6));
@@ -1928,6 +2292,440 @@ export function buildCampusScene(maxAnisotropy: number, isSoftwareGl: boolean): 
   const starsPoints = new THREE.Points(starGeo, starsMaterial);
   root.add(starsPoints);
 
+  // =========================================================================
+  // 14. SIMULATED LOW-POLY CARS & WALKING SCHOOL STUDENTS
+  // =========================================================================
+  const carHeadlightMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: 0xfffbeb,
+      emissive: 0xfef08a,
+      emissiveIntensity: 0.25,
+      roughness: 0.2,
+    })
+  );
+  const carTaillightMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: 0xfca5a5,
+      emissive: 0xef4444,
+      emissiveIntensity: 0.35,
+      roughness: 0.25,
+    })
+  );
+  const carGlassMat = trackMat(
+    new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.2, metalness: 0.3 })
+  );
+  const wheelMat = trackMat(
+    new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.85 })
+  );
+  const wheelGeo = trackGeo(new THREE.CylinderGeometry(0.24, 0.24, 0.16, 10));
+  wheelGeo.rotateZ(Math.PI / 2);
+
+  const createLowPolyCar = (bodyColorHex: number, isVan = false) => {
+    const car = new THREE.Group();
+    const bodyMat = trackMat(
+      new THREE.MeshStandardMaterial({ color: bodyColorHex, roughness: 0.38, metalness: 0.12 })
+    );
+    const bodyL = isVan ? 2.55 : 2.15;
+    const bodyW = isVan ? 1.12 : 1.05;
+    const bodyH = isVan ? 0.56 : 0.44;
+
+    const chassis = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(bodyW, bodyH, bodyL)), bodyMat);
+    chassis.position.y = 0.24 + bodyH / 2;
+    chassis.castShadow = !isSoftwareGl;
+    car.add(chassis);
+
+    const cabinL = isVan ? 1.95 : 1.15;
+    const cabinH = isVan ? 0.52 : 0.38;
+    const cabinZ = isVan ? -0.06 : -0.08;
+    const cabin = new THREE.Mesh(
+      trackGeo(new THREE.BoxGeometry(bodyW * 0.88, cabinH, cabinL)),
+      isVan ? matWhiteWall : bodyMat
+    );
+    cabin.position.set(0, 0.24 + bodyH + cabinH / 2 - 0.02, cabinZ);
+    cabin.castShadow = !isSoftwareGl;
+    car.add(cabin);
+
+    const glass = new THREE.Mesh(
+      trackGeo(new THREE.BoxGeometry(bodyW * 0.91, cabinH * 0.62, cabinL * 0.84)),
+      carGlassMat
+    );
+    glass.position.set(0, 0.24 + bodyH + cabinH * 0.48, cabinZ);
+    car.add(glass);
+
+    const wz = bodyL * 0.32;
+    const wx = bodyW * 0.48;
+    [
+      [-wx, wz],
+      [wx, wz],
+      [-wx, -wz],
+      [wx, -wz],
+    ].forEach(([x, z]) => {
+      const w = new THREE.Mesh(wheelGeo, wheelMat);
+      w.position.set(x, 0.24, z);
+      car.add(w);
+    });
+
+    [-bodyW * 0.3, bodyW * 0.3].forEach((lx) => {
+      const hl = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.22, 0.12, 0.08)), carHeadlightMat);
+      hl.position.set(lx, 0.46, bodyL / 2 + 0.02);
+      car.add(hl);
+
+      const tl = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.22, 0.12, 0.08)), carTaillightMat);
+      tl.position.set(lx, 0.46, -bodyL / 2 - 0.02);
+      car.add(tl);
+    });
+
+    root.add(car);
+    return car;
+  };
+
+  // CONTINUOUS CLOSED-LOOP CAR TRAFFIC (no spawn/despawn points, no flickering, no gate deadlock!)
+  const carLoopSampler = createPathSampler(carLoopPts, true);
+  const carLoopLen = carLoopSampler.total;
+
+  interface SimCar {
+    mesh: THREE.Group;
+    dist: number;
+    speed: number;
+    maxSpeed: number;
+    x: number;
+    z: number;
+    angle: number;
+  }
+
+  // 4 cars evenly spaced around the closed rounded campus road loop
+  const carPalette: { hex: number; isVan: boolean; fraction: number; maxSpeed: number }[] = [
+    { hex: 0xf472b6, isVan: false, fraction: 0.0, maxSpeed: 5.2 },
+    { hex: 0xfbbf24, isVan: true, fraction: 0.25, maxSpeed: 5.0 },
+    { hex: 0xffffff, isVan: false, fraction: 0.5, maxSpeed: 5.2 },
+    { hex: 0x38bdf8, isVan: false, fraction: 0.75, maxSpeed: 5.1 },
+  ];
+
+  const simCars: SimCar[] = carPalette.map((cfg) => {
+    const mesh = createLowPolyCar(cfg.hex, cfg.isVan);
+    const dist = cfg.fraction * carLoopLen;
+    const p = carLoopSampler.sample(dist);
+    mesh.position.set(p.x, 0.055, p.z);
+    mesh.rotation.y = p.angle;
+    mesh.visible = true;
+    return {
+      mesh,
+      dist,
+      speed: cfg.maxSpeed,
+      maxSpeed: cfg.maxSpeed,
+      x: p.x,
+      z: p.z,
+      angle: p.angle,
+    };
+  });
+
+  // Cute Low-Poly Thai School Students (small, clean count = 9 students)
+  const skinMat = trackMat(new THREE.MeshStandardMaterial({ color: 0xfde2c8, roughness: 0.75 }));
+  const hairMat = trackMat(new THREE.MeshStandardMaterial({ color: 0x1f2937, roughness: 0.85 }));
+  const shirtMat = trackMat(new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.75 }));
+  const headGeo = trackGeo(new THREE.SphereGeometry(0.19, 10, 10));
+  const hairGeo = trackGeo(new THREE.SphereGeometry(0.2, 10, 8, 0, Math.PI * 2, 0, Math.PI * 0.58));
+  const torsoGeo = trackGeo(new THREE.BoxGeometry(0.32, 0.36, 0.2));
+  const legGeo = trackGeo(new THREE.CylinderGeometry(0.055, 0.055, 0.34, 6));
+  const packGeo = trackGeo(new THREE.BoxGeometry(0.24, 0.26, 0.12));
+
+  interface SimStudent {
+    group: THREE.Group;
+    leftLeg: THREE.Mesh;
+    rightLeg: THREE.Mesh;
+    sampler: { total: number; sample: (d: number) => { x: number; z: number; angle: number } };
+    dist: number;
+    dir: 1 | -1;
+    turnTimer: number;   // > 0 while smoothly rotating 180 deg in place at an endpoint
+    turnDuration: number;
+    maxSpeed: number;
+    curSpeed: number;
+    laneShift: number;
+    phase: number;
+    isCoverWay: boolean;
+    x: number;
+    z: number;
+    stridePos: number;
+  }
+
+  const createStudent = (bottomHex: number, packHex: number, isSkirt: boolean) => {
+    const g = new THREE.Group();
+    const bottomMat = trackMat(new THREE.MeshStandardMaterial({ color: bottomHex, roughness: 0.75 }));
+    const packMat = trackMat(new THREE.MeshStandardMaterial({ color: packHex, roughness: 0.6 }));
+
+    const leftLeg = new THREE.Mesh(legGeo, skinMat);
+    leftLeg.position.set(-0.08, 0.17, 0);
+    const rightLeg = new THREE.Mesh(legGeo, skinMat);
+    rightLeg.position.set(0.08, 0.17, 0);
+    g.add(leftLeg, rightLeg);
+
+    if (isSkirt) {
+      const skirt = new THREE.Mesh(
+        trackGeo(new THREE.CylinderGeometry(0.15, 0.23, 0.24, 8)),
+        bottomMat
+      );
+      skirt.position.y = 0.42;
+      g.add(skirt);
+    } else {
+      const shorts = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.32, 0.22, 0.21)), bottomMat);
+      shorts.position.y = 0.42;
+      g.add(shorts);
+    }
+
+    const torso = new THREE.Mesh(torsoGeo, shirtMat);
+    torso.position.y = 0.68;
+    g.add(torso);
+
+    const pack = new THREE.Mesh(packGeo, packMat);
+    pack.position.set(0, 0.69, -0.15);
+    g.add(pack);
+
+    const head = new THREE.Mesh(headGeo, skinMat);
+    head.position.y = 1.04;
+    g.add(head);
+
+    const hair = new THREE.Mesh(hairGeo, hairMat);
+    hair.position.y = 1.07;
+    hair.rotation.x = -0.18;
+    g.add(hair);
+
+    root.add(g);
+    return { group: g, leftLeg, rightLeg };
+  };
+
+  // Student walk paths strictly on the light-blue walkways & the 2 zebra crosswalks!
+  const outerWalkSampler = createPathSampler(outerWalkPts, false);
+  const coverFullPts = [new THREE.Vector2(-6.8, -25.2), new THREE.Vector2(-6.8, 25.2)];
+  const coverWalkSampler = createPathSampler(coverFullPts, false);
+
+  const studentConfigs: {
+    sampler: typeof outerWalkSampler;
+    isCoverWay: boolean;
+    speed: number;
+    initDist: number;
+    dir: 1 | -1;
+    laneShift: number;
+    bottomHex: number;
+    packHex: number;
+    isSkirt: boolean;
+  }[] = [
+    // 3 students along Cover Way on distinct parallel lanes (never overlap each other!)
+    { sampler: coverWalkSampler, isCoverWay: true, speed: 1.75, initDist: 9, dir: 1, laneShift: -0.52, bottomHex: 0x1e3a8a, packHex: 0xf472b6, isSkirt: true },
+    { sampler: coverWalkSampler, isCoverWay: true, speed: 1.65, initDist: 25, dir: -1, laneShift: 0.52, bottomHex: 0x1e3a8a, packHex: 0x38bdf8, isSkirt: false },
+    { sampler: coverWalkSampler, isCoverWay: true, speed: 1.85, initDist: 44, dir: -1, laneShift: 0.0, bottomHex: 0xdb2777, packHex: 0xfbbf24, isSkirt: true },
+    // 6 students strolling strictly along the outer light-blue pedestrian walkways
+    { sampler: outerWalkSampler, isCoverWay: false, speed: 1.7, initDist: 14, dir: 1, laneShift: 0.32, bottomHex: 0x1e3a8a, packHex: 0xec4899, isSkirt: true },
+    { sampler: outerWalkSampler, isCoverWay: false, speed: 1.6, initDist: 52, dir: -1, laneShift: -0.32, bottomHex: 0x1f2937, packHex: 0x22c55e, isSkirt: false },
+    { sampler: outerWalkSampler, isCoverWay: false, speed: 1.8, initDist: 92, dir: 1, laneShift: 0.28, bottomHex: 0x1e3a8a, packHex: 0xa855f7, isSkirt: true },
+    { sampler: outerWalkSampler, isCoverWay: false, speed: 1.68, initDist: 130, dir: -1, laneShift: -0.28, bottomHex: 0x1e3a8a, packHex: 0xf97316, isSkirt: false },
+    { sampler: outerWalkSampler, isCoverWay: false, speed: 1.76, initDist: 168, dir: 1, laneShift: 0.3, bottomHex: 0xdb2777, packHex: 0x0ea5e9, isSkirt: true },
+    { sampler: outerWalkSampler, isCoverWay: false, speed: 1.62, initDist: 198, dir: -1, laneShift: -0.3, bottomHex: 0x1e3a8a, packHex: 0xf43f5e, isSkirt: false },
+  ];
+
+  const simStudents: SimStudent[] = studentConfigs.map((cfg, idx) => {
+    const built = createStudent(cfg.bottomHex, cfg.packHex, cfg.isSkirt);
+    const p = cfg.sampler.sample(cfg.initDist);
+    const perpX = Math.cos(p.angle) * cfg.laneShift;
+    const perpZ = -Math.sin(p.angle) * cfg.laneShift;
+    const x = p.x + perpX;
+    const z = p.z + perpZ;
+    built.group.position.set(x, 0.06, z);
+    built.group.rotation.y = cfg.dir === 1 ? p.angle : p.angle + Math.PI;
+    return {
+      ...built,
+      sampler: cfg.sampler,
+      dist: cfg.initDist,
+      dir: cfg.dir,
+      turnTimer: 0,
+      turnDuration: 0.75,
+      maxSpeed: cfg.speed,
+      curSpeed: cfg.speed,
+      laneShift: cfg.laneShift,
+      phase: idx * 1.37,
+      isCoverWay: cfg.isCoverWay,
+      x,
+      z,
+      stridePos: idx * 1.1,
+    };
+  });
+
+  const smoothstep01 = (t: number) => {
+    const c = THREE.MathUtils.clamp(t, 0, 1);
+    return c * c * (3 - 2 * c);
+  };
+
+  // Two zebra crosswalk coordinates along Cover Way (X = -6.8)
+  const CROSSWALK_X = -6.8;
+  const CROSSWALK_ZS = [-21.8, 12.8];
+
+  const updateTraffic = (_elapsed: number, delta: number, nightBlend: number) => {
+    const dt = Math.min(Math.max(delta, 0), 0.08);
+
+    // Headlights & taillights glow brighter at night
+    carHeadlightMat.emissiveIntensity = THREE.MathUtils.lerp(0.2, 2.8, nightBlend);
+    carTaillightMat.emissiveIntensity = THREE.MathUtils.lerp(0.3, 2.0, nightBlend);
+
+    // --- 1) Check whether any student is actually ON the asphalt of each zebra crosswalk ---
+    // Kept strictly < 1.75m (disjoint from the >= 2.0m curb-waiting zone so cars & students never deadlock!)
+    const crosswalkOccupied = CROSSWALK_ZS.map((cz) =>
+      simStudents.some(
+        (st) => st.isCoverWay && Math.abs(st.x - CROSSWALK_X) < 2.2 && Math.abs(st.z - cz) < 1.75
+      )
+    );
+
+    // --- 2) Update Cars (continuous closed loop, safe spacing, yield cleanly at crosswalks!) ---
+    for (let i = 0; i < simCars.length; i++) {
+      const c = simCars[i];
+
+      let targetSpeed = c.maxSpeed;
+      const fwdX = Math.sin(c.angle);
+      const fwdZ = Math.cos(c.angle);
+
+      // (a) Keep generous circular following gap behind any car ahead on the loop
+      for (let j = 0; j < simCars.length; j++) {
+        if (i === j) continue;
+        const ahead = simCars[j];
+        const gap = (ahead.dist - c.dist + carLoopLen) % carLoopLen;
+        if (gap > 0 && gap < 11.0) {
+          if (gap < 6.0) {
+            targetSpeed = 0;
+          } else {
+            targetSpeed = Math.min(targetSpeed, c.maxSpeed * ((gap - 6.0) / 5.0));
+          }
+        }
+      }
+
+      // (b) Yield right before zebra crosswalks whenever a student is crossing
+      for (let k = 0; k < CROSSWALK_ZS.length; k++) {
+        if (!crosswalkOccupied[k]) continue;
+        const cz = CROSSWALK_ZS[k];
+        if (Math.abs(c.z - cz) > 2.0) continue;
+        const toCw = (CROSSWALK_X - c.x) * fwdX + (cz - c.z) * fwdZ;
+        if (toCw > 2.3 && toCw < 7.8) {
+          if (toCw < 3.6) {
+            targetSpeed = 0;
+          } else {
+            targetSpeed = Math.min(targetSpeed, c.maxSpeed * ((toCw - 3.6) / 4.2));
+          }
+        }
+      }
+
+      // (c) Forward pedestrian safety shield (never hit any student!)
+      for (let s = 0; s < simStudents.length; s++) {
+        const st = simStudents[s];
+        const dx = st.x - c.x;
+        const dz = st.z - c.z;
+        const forwardProj = dx * fwdX + dz * fwdZ;
+        const sideProj = Math.abs(dx * fwdZ - dz * fwdX);
+        if (forwardProj > 0.5 && forwardProj < 4.2 && sideProj < 1.55) {
+          targetSpeed = 0;
+          break;
+        }
+      }
+
+      // Smooth acceleration / braking
+      const accelRate = targetSpeed < c.speed ? 12.0 : 4.5;
+      c.speed = THREE.MathUtils.damp(c.speed, targetSpeed, accelRate, dt);
+      if (targetSpeed === 0 && c.speed < 0.08) c.speed = 0;
+
+      c.dist = (c.dist + c.speed * dt) % carLoopLen;
+
+      const p = carLoopSampler.sample(c.dist);
+      c.x = p.x;
+      c.z = p.z;
+      c.angle = p.angle;
+      c.mesh.position.set(c.x, 0.055, c.z);
+      c.mesh.rotation.y = c.angle;
+    }
+
+    // --- 3) Update Students (wait politely at curb if a car is on the crosswalk; smooth in-place turn!) ---
+    for (let i = 0; i < simStudents.length; i++) {
+      const st = simStudents[i];
+      const len = st.sampler.total;
+
+      // Smooth in-place 180-deg turn at walkway ends (never flips lane side, never flickers!)
+      if (st.turnTimer > 0) {
+        st.turnTimer = Math.max(0, st.turnTimer - dt);
+        const progress = 1 - st.turnTimer / st.turnDuration;
+        const p = st.sampler.sample(st.dist);
+        const fromAngle = st.dir === 1 ? p.angle + Math.PI : p.angle;
+        const toAngle = st.dir === 1 ? p.angle : p.angle + Math.PI;
+        const heading = fromAngle + (toAngle - fromAngle) * smoothstep01(progress);
+
+        const perpX = Math.cos(p.angle) * st.laneShift;
+        const perpZ = -Math.sin(p.angle) * st.laneShift;
+        st.x = p.x + perpX;
+        st.z = p.z + perpZ;
+        st.group.position.set(st.x, 0.06, st.z);
+        st.group.rotation.y = heading;
+        st.leftLeg.rotation.x = THREE.MathUtils.damp(st.leftLeg.rotation.x, 0, 12, dt);
+        st.rightLeg.rotation.x = THREE.MathUtils.damp(st.rightLeg.rotation.x, 0, 12, dt);
+        continue;
+      }
+
+      let waitAtCurb = false;
+      if (st.isCoverWay) {
+        // Cover Way runs from Z = -25.2 (dir +1 goes toward +Z) to Z = +25.2
+        for (let k = 0; k < CROSSWALK_ZS.length; k++) {
+          const cz = CROSSWALK_ZS[k];
+          const signedToCw = (cz - st.z) * st.dir;
+          // Student is right at the curb edge (>= 2.0m, strictly outside crosswalkOccupied < 1.75m)
+          if (signedToCw > 2.0 && signedToCw < 2.85) {
+            const carNearCrosswalk = simCars.some((c) => {
+              if (Math.abs(c.z - cz) > 2.1) return false;
+              // Always wait if a car is physically occupying the crosswalk
+              if (Math.abs(c.x - CROSSWALK_X) < 2.6) return true;
+              // Only wait for a MOVING car approaching the crosswalk; if it stopped to yield, cross immediately!
+              if (c.speed <= 0.6) return false;
+              const toCw = (CROSSWALK_X - c.x) * Math.sin(c.angle) + (cz - c.z) * Math.cos(c.angle);
+              return toCw > 0 && toCw < 6.4;
+            });
+            if (carNearCrosswalk) {
+              waitAtCurb = true;
+              break;
+            }
+          }
+        }
+      }
+
+      const targetSpeed = waitAtCurb ? 0 : st.maxSpeed;
+      st.curSpeed = THREE.MathUtils.damp(st.curSpeed, targetSpeed, 10, dt);
+      if (waitAtCurb && st.curSpeed < 0.05) st.curSpeed = 0;
+
+      st.dist += st.dir * st.curSpeed * dt;
+
+      if (st.dist >= len) {
+        st.dist = len - 0.001;
+        st.dir = -1;
+        st.turnTimer = st.turnDuration;
+      } else if (st.dist <= 0) {
+        st.dist = 0.001;
+        st.dir = 1;
+        st.turnTimer = st.turnDuration;
+      }
+
+      const p = st.sampler.sample(st.dist);
+      // Always offset using FORWARD path normal so lane never snaps on turnaround
+      const perpX = Math.cos(p.angle) * st.laneShift;
+      const perpZ = -Math.sin(p.angle) * st.laneShift;
+      st.x = p.x + perpX;
+      st.z = p.z + perpZ;
+
+      const heading = st.dir === 1 ? p.angle : p.angle + Math.PI;
+      const walkRatio = st.maxSpeed > 0 ? st.curSpeed / st.maxSpeed : 0;
+      st.stridePos += st.curSpeed * 4.8 * dt;
+      const bob = Math.abs(Math.sin(st.stridePos + st.phase)) * 0.045 * walkRatio;
+
+      st.group.position.set(st.x, 0.06 + bob, st.z);
+      st.group.rotation.y = heading;
+      st.leftLeg.rotation.x = Math.sin(st.stridePos + st.phase) * 0.45 * walkRatio;
+      st.rightLeg.rotation.x = -Math.sin(st.stridePos + st.phase) * 0.45 * walkRatio;
+    }
+  };
+
+  // Position cars & students immediately for frame 0
+  updateTraffic(0, 0, 0);
+
   return {
     root,
     locationGroups,
@@ -1939,6 +2737,7 @@ export function buildCampusScene(maxAnisotropy: number, isSoftwareGl: boolean): 
     flagMesh,
     starsPoints,
     starsMaterial,
+    updateTraffic,
     disposables: { geometries, materials, textures },
   };
 }
