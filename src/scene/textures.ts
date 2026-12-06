@@ -1,0 +1,291 @@
+import * as THREE from 'three';
+
+function makeCanvas(width: number, height: number): [HTMLCanvasElement, CanvasRenderingContext2D] {
+  const canvas = document.createElement('canvas');
+  canvas.width = width;
+  canvas.height = height;
+  const ctx = canvas.getContext('2d')!;
+  return [canvas, ctx];
+}
+
+function finalizeColorTexture(
+  canvas: HTMLCanvasElement,
+  anisotropy: number,
+  repeatX = 1,
+  repeatY = 1
+): THREE.CanvasTexture {
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = anisotropy;
+  if (repeatX !== 1 || repeatY !== 1) {
+    tex.wrapS = THREE.RepeatWrapping;
+    tex.wrapT = THREE.RepeatWrapping;
+    tex.repeat.set(repeatX, repeatY);
+  }
+  tex.needsUpdate = true;
+  return tex;
+}
+
+export function createFootballFieldTexture(anisotropy: number): THREE.CanvasTexture {
+  const [canvas, ctx] = makeCanvas(1024, 1536);
+
+  // Alternating mowed grass stripes
+  const stripeCount = 12;
+  const stripeH = canvas.height / stripeCount;
+  for (let i = 0; i < stripeCount; i++) {
+    ctx.fillStyle = i % 2 === 0 ? '#4ade80' : '#34d373';
+    ctx.fillRect(0, i * stripeH, canvas.width, stripeH + 1);
+  }
+
+  // Crisp white pitch lines
+  ctx.strokeStyle = '#ffffff';
+  ctx.lineWidth = 10;
+
+  const pad = 44;
+  const w = canvas.width - pad * 2;
+  const h = canvas.height - pad * 2;
+  ctx.strokeRect(pad, pad, w, h);
+
+  // Halfway line & center circle
+  ctx.beginPath();
+  ctx.moveTo(pad, canvas.height / 2);
+  ctx.lineTo(canvas.width - pad, canvas.height / 2);
+  ctx.stroke();
+
+  ctx.beginPath();
+  ctx.arc(canvas.width / 2, canvas.height / 2, 130, 0, Math.PI * 2);
+  ctx.stroke();
+
+  ctx.fillStyle = '#ffffff';
+  ctx.beginPath();
+  ctx.arc(canvas.width / 2, canvas.height / 2, 14, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Top & Bottom penalty boxes
+  const penW = 460;
+  const penH = 220;
+  const goalW = 220;
+  const goalH = 85;
+  ctx.strokeRect((canvas.width - penW) / 2, pad, penW, penH);
+  ctx.strokeRect((canvas.width - goalW) / 2, pad, goalW, goalH);
+
+  ctx.strokeRect((canvas.width - penW) / 2, canvas.height - pad - penH, penW, penH);
+  ctx.strokeRect((canvas.width - goalW) / 2, canvas.height - pad - goalH, goalW, goalH);
+
+  // Penalty arcs
+  ctx.beginPath();
+  ctx.arc(canvas.width / 2, pad + penH - 50, 95, 0.22 * Math.PI, 0.78 * Math.PI);
+  ctx.stroke();
+
+  ctx.beginPath();
+  ctx.arc(canvas.width / 2, canvas.height - pad - penH + 50, 95, 1.22 * Math.PI, 1.78 * Math.PI);
+  ctx.stroke();
+
+  return finalizeColorTexture(canvas, anisotropy);
+}
+
+export function createRunningTrackTexture(anisotropy: number): THREE.CanvasTexture {
+  const [canvas, ctx] = makeCanvas(1024, 1536);
+
+  const cx = canvas.width / 2;
+  const straightH = 580;
+  const topY = (canvas.height - straightH) / 2;
+  const botY = topY + straightH;
+
+  const drawStadiumPath = (radius: number) => {
+    ctx.beginPath();
+    ctx.arc(cx, topY, radius, Math.PI, 0, false);
+    ctx.lineTo(cx + radius, botY);
+    ctx.arc(cx, botY, radius, 0, Math.PI, false);
+    ctx.closePath();
+  };
+
+  // Clean smooth grey stadium surround (no lane lines)
+  const outerR = 492;
+  drawStadiumPath(outerR);
+  ctx.fillStyle = '#cbd5e1';
+  ctx.fill();
+
+  drawStadiumPath(outerR - 14);
+  ctx.fillStyle = '#94a3b8';
+  ctx.fill();
+
+  return finalizeColorTexture(canvas, anisotropy);
+}
+
+export function createVolleyballTexture(anisotropy: number): THREE.CanvasTexture {
+  const [canvas, ctx] = makeCanvas(512, 768);
+  ctx.fillStyle = '#fb923c';
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+  // Inner court
+  ctx.fillStyle = '#f97316';
+  ctx.fillRect(48, 56, canvas.width - 96, canvas.height - 112);
+
+  ctx.strokeStyle = '#ffffff';
+  ctx.lineWidth = 8;
+  ctx.strokeRect(48, 56, canvas.width - 96, canvas.height - 112);
+
+  // Center & attack lines
+  ctx.beginPath();
+  ctx.moveTo(48, canvas.height / 2);
+  ctx.lineTo(canvas.width - 48, canvas.height / 2);
+  ctx.moveTo(48, canvas.height / 2 - 105);
+  ctx.lineTo(canvas.width - 48, canvas.height / 2 - 105);
+  ctx.moveTo(48, canvas.height / 2 + 105);
+  ctx.lineTo(canvas.width - 48, canvas.height / 2 + 105);
+  ctx.stroke();
+
+  return finalizeColorTexture(canvas, anisotropy);
+}
+
+export function createFutsalTexture(anisotropy: number): THREE.CanvasTexture {
+  const [canvas, ctx] = makeCanvas(512, 768);
+  ctx.fillStyle = '#14b8a6';
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+  ctx.fillStyle = '#0d9488';
+  ctx.fillRect(42, 46, canvas.width - 84, canvas.height - 92);
+
+  ctx.strokeStyle = '#ffffff';
+  ctx.lineWidth = 7;
+  ctx.strokeRect(42, 46, canvas.width - 84, canvas.height - 92);
+
+  // Halfway & circle
+  ctx.beginPath();
+  ctx.moveTo(42, canvas.height / 2);
+  ctx.lineTo(canvas.width - 42, canvas.height / 2);
+  ctx.stroke();
+
+  ctx.beginPath();
+  ctx.arc(canvas.width / 2, canvas.height / 2, 72, 0, Math.PI * 2);
+  ctx.stroke();
+
+  // Penalty semicircles
+  ctx.beginPath();
+  ctx.arc(canvas.width / 2, 46, 90, 0, Math.PI);
+  ctx.stroke();
+
+  ctx.beginPath();
+  ctx.arc(canvas.width / 2, canvas.height - 46, 90, Math.PI, Math.PI * 2);
+  ctx.stroke();
+
+  return finalizeColorTexture(canvas, anisotropy);
+}
+
+export function createBasketballTexture(anisotropy: number): THREE.CanvasTexture {
+  const [canvas, ctx] = makeCanvas(768, 512);
+  // Warm rosewood/peach low-poly court
+  ctx.fillStyle = '#fdba74';
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+  ctx.fillStyle = '#f59e0b';
+  ctx.fillRect(36, 36, canvas.width - 72, canvas.height - 72);
+
+  // Pink-painted keys for theme harmony
+  ctx.fillStyle = '#f43f5e';
+  ctx.fillRect(36, canvas.height / 2 - 58, 120, 116);
+  ctx.fillRect(canvas.width - 156, canvas.height / 2 - 58, 120, 116);
+
+  ctx.strokeStyle = '#ffffff';
+  ctx.lineWidth = 7;
+  ctx.strokeRect(36, 36, canvas.width - 72, canvas.height - 72);
+
+  // Center line & circle
+  ctx.beginPath();
+  ctx.moveTo(canvas.width / 2, 36);
+  ctx.lineTo(canvas.width / 2, canvas.height - 36);
+  ctx.stroke();
+
+  ctx.beginPath();
+  ctx.arc(canvas.width / 2, canvas.height / 2, 62, 0, Math.PI * 2);
+  ctx.stroke();
+
+  // Keys & 3-pt arcs
+  ctx.strokeRect(36, canvas.height / 2 - 58, 120, 116);
+  ctx.strokeRect(canvas.width - 156, canvas.height / 2 - 58, 120, 116);
+
+  ctx.beginPath();
+  ctx.arc(72, canvas.height / 2, 165, -Math.PI / 2, Math.PI / 2);
+  ctx.stroke();
+
+  ctx.beginPath();
+  ctx.arc(canvas.width - 72, canvas.height / 2, 165, Math.PI / 2, (Math.PI * 3) / 2);
+  ctx.stroke();
+
+  return finalizeColorTexture(canvas, anisotropy);
+}
+
+export function createCrosswalkTexture(anisotropy: number): THREE.CanvasTexture {
+  const [canvas, ctx] = makeCanvas(256, 128);
+  ctx.fillStyle = '#64748b';
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+  ctx.fillStyle = '#ffffff';
+  const stripes = 5;
+  const step = canvas.width / stripes;
+  for (let i = 0; i < stripes; i++) {
+    ctx.fillRect(i * step + 10, 14, step - 20, canvas.height - 28);
+  }
+  return finalizeColorTexture(canvas, anisotropy);
+}
+
+export function createThaiFlagTexture(anisotropy: number): THREE.CanvasTexture {
+  const [canvas, ctx] = makeCanvas(256, 160);
+  const h = canvas.height;
+  // Red, White, Blue (2x), White, Red
+  ctx.fillStyle = '#ef4444';
+  ctx.fillRect(0, 0, canvas.width, h / 6);
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(0, h / 6, canvas.width, h / 6);
+  ctx.fillStyle = '#1d4ed8';
+  ctx.fillRect(0, (h * 2) / 6, canvas.width, (h * 2) / 6);
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(0, (h * 4) / 6, canvas.width, h / 6);
+  ctx.fillStyle = '#ef4444';
+  ctx.fillRect(0, (h * 5) / 6, canvas.width, h / 6);
+  return finalizeColorTexture(canvas, anisotropy);
+}
+
+export function createBuildingSignTexture(
+  title: string,
+  subtitle: string,
+  bgHex: string,
+  textHex: string,
+  anisotropy: number
+): THREE.CanvasTexture {
+  const [canvas, ctx] = makeCanvas(512, 160);
+  ctx.fillStyle = bgHex;
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+  ctx.strokeStyle = 'rgba(255,255,255,0.65)';
+  ctx.lineWidth = 8;
+  ctx.strokeRect(10, 10, canvas.width - 20, canvas.height - 20);
+
+  ctx.fillStyle = textHex;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.font = 'bold 52px "Kanit", sans-serif';
+  ctx.fillText(title, canvas.width / 2, subtitle ? 64 : 80);
+
+  if (subtitle) {
+    ctx.font = '500 28px "Kanit", sans-serif';
+    ctx.fillStyle = 'rgba(255,255,255,0.92)';
+    ctx.fillText(subtitle, canvas.width / 2, 114);
+  }
+
+  return finalizeColorTexture(canvas, anisotropy);
+}
+
+export function createContactShadowTexture(): THREE.CanvasTexture {
+  const [canvas, ctx] = makeCanvas(128, 128);
+  const grad = ctx.createRadialGradient(64, 64, 8, 64, 64, 62);
+  grad.addColorStop(0, 'rgba(30, 15, 35, 0.32)');
+  grad.addColorStop(0.6, 'rgba(30, 15, 35, 0.12)');
+  grad.addColorStop(1, 'rgba(30, 15, 35, 0)');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, 128, 128);
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
