@@ -6,6 +6,7 @@ import {
   createContactShadowTexture,
   createCrosswalkTexture,
   createFootballFieldTexture,
+  createFootprintTexture,
   createFutsalTexture,
   createKindergartenHallTexture,
   createRunningTrackTexture,
@@ -557,12 +558,36 @@ export function buildCampusScene(maxAnisotropy: number, isSoftwareGl: boolean): 
 
   const matPedestrianBlue = trackMat(
     new THREE.MeshStandardMaterial({
-      color: 0x38bdf8,
-      roughness: 0.72,
-      metalness: 0.02,
+      color: 0xffffff,
+      roughness: 0.78,
+      metalness: 0.0,
       side: THREE.DoubleSide,
     })
   );
+  const footprintTex = trackTex(createFootprintTexture(maxAnisotropy));
+  const matFootprint = trackMat(
+    new THREE.MeshStandardMaterial({
+      map: footprintTex,
+      transparent: true,
+      depthWrite: false,
+      roughness: 0.8,
+      metalness: 0.0,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+    })
+  );
+  const footprintLeftGeo = trackGeo(new THREE.PlaneGeometry(0.4, 0.58));
+  footprintLeftGeo.rotateX(-Math.PI / 2);
+  footprintLeftGeo.rotateY(Math.PI);
+
+  const footprintRightGeo = trackGeo(new THREE.PlaneGeometry(0.4, 0.58));
+  const uvAttr = footprintRightGeo.attributes.uv;
+  for (let i = 0; i < uvAttr.count; i++) {
+    uvAttr.setX(i, 1 - uvAttr.getX(i));
+  }
+  uvAttr.needsUpdate = true;
+  footprintRightGeo.rotateX(-Math.PI / 2);
+  footprintRightGeo.rotateY(Math.PI);
   const matPedestrianEdge = trackMat(
     new THREE.MeshStandardMaterial({
       color: 0xf0f9ff,
@@ -646,6 +671,49 @@ export function buildCampusScene(maxAnisotropy: number, isSoftwareGl: boolean): 
     );
     walkMesh.receiveShadow = true;
     root.add(walkMesh);
+
+    // Cute alternating left & right little footprints along the white walkway
+    const sampler = createPathSampler(pts, closed);
+    const margin = closed ? 0 : 0.7;
+    const usable = sampler.total - margin * 2;
+    const step = 1.25;
+    const count = usable >= 0.4 ? Math.floor(usable / step) + 1 : 0;
+    if (count > 0) {
+      const leftCount = Math.ceil(count / 2);
+      const rightCount = Math.floor(count / 2);
+      const leftInst = new THREE.InstancedMesh(footprintLeftGeo, matFootprint, leftCount);
+      const rightInst =
+        rightCount > 0 ? new THREE.InstancedMesh(footprintRightGeo, matFootprint, rightCount) : null;
+      const dObj = new THREE.Object3D();
+      let li = 0;
+      let ri = 0;
+      for (let i = 0; i < count; i++) {
+        const d = margin + i * step + (usable - (count - 1) * step) * 0.5;
+        const s = sampler.sample(d);
+        const isRight = i % 2 === 1;
+        // Looking along +Z (forward), +X is walker's left and -X is walker's right
+        const side = isRight ? -0.21 : 0.21;
+        const perpX = Math.cos(s.angle) * side;
+        const perpZ = -Math.sin(s.angle) * side;
+        dObj.position.set(s.x + perpX, yBase + 0.008, s.z + perpZ);
+        dObj.rotation.set(0, s.angle + (isRight ? -0.1 : 0.1), 0);
+        dObj.scale.set(1, 1, 1);
+        dObj.updateMatrix();
+        if (isRight && rightInst) {
+          rightInst.setMatrixAt(ri++, dObj.matrix);
+        } else {
+          leftInst.setMatrixAt(li++, dObj.matrix);
+        }
+      }
+      leftInst.instanceMatrix.needsUpdate = true;
+      leftInst.computeBoundingSphere();
+      root.add(leftInst);
+      if (rightInst) {
+        rightInst.instanceMatrix.needsUpdate = true;
+        rightInst.computeBoundingSphere();
+        root.add(rightInst);
+      }
+    }
   };
 
   const dedupePoints = (pts: THREE.Vector2[], closed: boolean): THREE.Vector2[] => {

@@ -372,3 +372,30 @@ export function createContactShadowTexture(): THREE.CanvasTexture {
   tex.colorSpace = THREE.SRGBColorSpace;
   return tex;
 }
+
+export function createFootprintTexture(anisotropy: number): THREE.CanvasTexture {
+  const [canvas, ctx] = makeCanvas(128, 192);
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+  // Smooth minimalist rounded left footprint pointing UP (y = 0); UV-flipped for right foot
+  ctx.fillStyle = 'rgba(244, 114, 182, 0.85)';
+
+  ctx.beginPath();
+  ctx.moveTo(62, 18);
+  // Inner forefoot (right side)
+  ctx.bezierCurveTo(86, 18, 98, 42, 95, 72);
+  // Gentle inner arch curve
+  ctx.bezierCurveTo(92, 96, 84, 110, 86, 128);
+  // Smooth rounded heel
+  ctx.bezierCurveTo(88, 148, 89, 174, 65, 174);
+  ctx.bezierCurveTo(42, 174, 41, 148, 42, 130);
+  // Outer mid-foot gentle taper (left side)
+  ctx.bezierCurveTo(42, 110, 29, 90, 29, 64);
+  // Outer forefoot back to rounded top
+  ctx.bezierCurveTo(29, 36, 40, 18, 62, 18);
+  ctx.closePath();
+  ctx.fill();
+
+  return finalizeColorTexture(canvas, anisotropy);
+}
+
