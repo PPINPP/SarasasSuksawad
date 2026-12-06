@@ -7,6 +7,7 @@ import {
   createCrosswalkTexture,
   createFootballFieldTexture,
   createFutsalTexture,
+  createKindergartenHallTexture,
   createRunningTrackTexture,
   createThaiFlagTexture,
   createVolleyballTexture,
@@ -1034,6 +1035,96 @@ export function buildCampusScene(maxAnisotropy: number, isSoftwareGl: boolean): 
   };
 
   // =========================================================================
+  // 6B. KINDERGARTEN ACTIVITY HALL (ลานกิจกรรมอนุบาล — มีหลังคาโดม, พื้นสีสันสดใส)
+  // =========================================================================
+  const buildKindergartenHall = (loc: CampusLocation) => {
+    const group = new THREE.Group();
+    group.position.set(...loc.position);
+
+    const w = 14.4;
+    const d = 7.6;
+    addContactShadow(group, w + 2, d + 2);
+
+    // Base plinth
+    const plinth = new THREE.Mesh(
+      trackGeo(new THREE.BoxGeometry(w + 0.4, 0.24, d + 0.4)),
+      matCreamPlinth
+    );
+    plinth.position.y = 0.12;
+    group.add(plinth);
+
+    // Colorful epoxy play floor (blue base, rainbow track, hopscotch grid)
+    const floorTex = trackTex(createKindergartenHallTexture(maxAnisotropy));
+    const floorMat = trackMat(new THREE.MeshStandardMaterial({ map: floorTex, roughness: 0.55 }));
+    const floorMesh = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(w - 0.1, 0.08, d - 0.1)), floorMat);
+    floorMesh.position.y = 0.26;
+    floorMesh.receiveShadow = true;
+    group.add(floorMesh);
+
+    // Low wooden stage on the right (east) end matching the uploaded photo
+    const matWoodStage = trackMat(
+      new THREE.MeshStandardMaterial({ color: 0xb45309, roughness: 0.65 })
+    );
+    const matWoodTop = trackMat(
+      new THREE.MeshStandardMaterial({ color: 0xd97706, roughness: 0.55 })
+    );
+    const stageW = 2.6;
+    const stageD = 4.4;
+    const stageBase = new THREE.Mesh(
+      trackGeo(new THREE.BoxGeometry(stageW, 0.55, stageD)),
+      matWoodStage
+    );
+    stageBase.position.set(w / 2 - stageW / 2 - 0.3, 0.28 + 0.275, -0.4);
+    group.add(stageBase);
+
+    const stageDeck = new THREE.Mesh(
+      trackGeo(new THREE.BoxGeometry(stageW + 0.08, 0.08, stageD + 0.08)),
+      matWoodTop
+    );
+    stageDeck.position.set(w / 2 - stageW / 2 - 0.3, 0.86, -0.4);
+    group.add(stageDeck);
+
+    // Wooden backdrop wall behind the stage with cute white arch ornament
+    const backdrop = new THREE.Mesh(
+      trackGeo(new THREE.BoxGeometry(0.28, 2.3, stageD)),
+      matWoodStage
+    );
+    backdrop.position.set(w / 2 - 0.42, 0.88 + 1.15, -0.4);
+    group.add(backdrop);
+
+    const archDecor = new THREE.Mesh(
+      trackGeo(new THREE.CylinderGeometry(1.4, 1.4, 0.12, 20, 1, false, 0, Math.PI)),
+      matWhiteWall
+    );
+    archDecor.rotation.z = Math.PI / 2;
+    archDecor.position.set(w / 2 - 0.58, 2.05, -0.4);
+    group.add(archDecor);
+
+    // Stage front steps
+    const steps = new THREE.Mesh(
+      trackGeo(new THREE.BoxGeometry(0.55, 0.32, 1.3)),
+      matWoodTop
+    );
+    steps.position.set(w / 2 - stageW - 0.52, 0.44, -0.4);
+    group.add(steps);
+
+    // Smooth curved dome roof covering the entire hall (arch spans across Z depth)
+    addSmoothDomeCanopy(group, w + 0.4, d + 0.4, 3.3, false);
+
+    // Subtle signboard facing south toward the road (without saying "โดม")
+    const signTex = trackTex(
+      createBuildingSignTexture('ลานกิจกรรมอนุบาล', 'Activity Hall', '#0ea5e9', '#ffffff', maxAnisotropy)
+    );
+    const signMat = trackMat(new THREE.MeshStandardMaterial({ map: signTex, roughness: 0.45 }));
+    const sign = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(4.4, 0.78, 0.14)), signMat);
+    sign.position.set(0, 3.35, d / 2 + 0.32);
+    group.add(sign);
+
+    setShadows(group, true, true);
+    registerLocation(loc.id, group, [w + 0.8, 5.8, d + 0.8]);
+  };
+
+  // =========================================================================
   // 7. AUDITORIUM (หอประชุมใหญ่ ชิดอาคาร 6 และอาคาร 7) & SCHOOL CO-OP (สหกรณ์)
   // =========================================================================
   const buildAuditorium = (loc: CampusLocation) => {
@@ -1631,10 +1722,10 @@ export function buildCampusScene(maxAnisotropy: number, isSoftwareGl: boolean): 
         buildModernTwoStoryBuilding(loc, 20, 7.2, matRoseRoof, 0xfb923c, 'east', 'อาคาร 3', '2 ชั้น');
         break;
       case 'building-4':
-        buildModernTwoStoryBuilding(loc, 22, 7.2, matSoftPinkRoof, 0xfdba74, 'south', 'อาคาร 4', '2 ชั้น');
+        buildModernTwoStoryBuilding(loc, 19.5, 7.2, matSoftPinkRoof, 0xfdba74, 'south', 'อาคาร 4', '2 ชั้น');
         break;
       case 'building-5':
-        buildModernTwoStoryBuilding(loc, 20, 7.2, matRoseRoof, 0x38bdf8, 'south', 'อาคาร 5', '2 ชั้น');
+        buildModernTwoStoryBuilding(loc, 19.5, 7.2, matRoseRoof, 0x38bdf8, 'south', 'อาคาร 5', '2 ชั้น');
         break;
       case 'building-6':
         buildBuilding6(loc);
@@ -1644,6 +1735,9 @@ export function buildCampusScene(maxAnisotropy: number, isSoftwareGl: boolean): 
         break;
       case 'canteen-2':
         buildCanteen(loc, 'โรงอาหาร 2', false);
+        break;
+      case 'kindergarten-hall':
+        buildKindergartenHall(loc);
         break;
       case 'auditorium':
         buildAuditorium(loc);

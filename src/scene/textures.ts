@@ -216,6 +216,89 @@ export function createBasketballTexture(anisotropy: number): THREE.CanvasTexture
   return finalizeColorTexture(canvas, anisotropy);
 }
 
+export function createKindergartenHallTexture(anisotropy: number): THREE.CanvasTexture {
+  const [canvas, ctx] = makeCanvas(1024, 512);
+
+  // Bright blue epoxy floor matching the uploaded hall photo
+  ctx.fillStyle = '#0ea5e9';
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+  // Subtle glossy border trim
+  ctx.strokeStyle = '#e0f2fe';
+  ctx.lineWidth = 10;
+  ctx.strokeRect(12, 12, canvas.width - 24, canvas.height - 24);
+
+  // Left side: Colorful rainbow oval track (red, yellow, green, sky-blue inner)
+  const drawOval = (cx: number, cy: number, rx: number, ry: number, color: string) => {
+    ctx.fillStyle = color;
+    ctx.beginPath();
+    ctx.roundRect(cx - rx, cy - ry, rx * 2, ry * 2, ry);
+    ctx.fill();
+  };
+
+  const ocx = 310;
+  const ocy = 256;
+  drawOval(ocx, ocy, 250, 178, '#ffffff');
+  drawOval(ocx, ocy, 244, 172, '#ef4444'); // Red outer lane
+  drawOval(ocx, ocy, 206, 138, '#facc15'); // Yellow lane
+  drawOval(ocx, ocy, 168, 104, '#22c55e'); // Green inner lane
+  drawOval(ocx, ocy, 130, 72, '#38bdf8');  // Blue center play zone
+
+  // Cute white inner court rectangle & colorful play dots inside the oval
+  ctx.strokeStyle = '#ffffff';
+  ctx.lineWidth = 5;
+  ctx.strokeRect(ocx - 86, ocy - 40, 172, 80);
+  const dotColors = ['#f43f5e', '#facc15', '#4ade80', '#fb923c'];
+  dotColors.forEach((col, i) => {
+    ctx.fillStyle = col;
+    ctx.beginPath();
+    ctx.arc(ocx - 54 + i * 36, ocy, 11, 0, Math.PI * 2);
+    ctx.fill();
+  });
+
+  // Right side: Colorful hopscotch / snakes-and-ladders tile rows
+  const tilePalette = ['#ef4444', '#facc15', '#22c55e', '#2563eb', '#a855f7', '#f97316'];
+  const startX = 600;
+  const startY = 82;
+  const tileW = 48;
+  const tileH = 44;
+  const gapX = 14;
+  const gapY = 6;
+  for (let row = 0; row < 4; row++) {
+    const rx = startX + row * (tileW + gapX);
+    for (let col = 0; col < 7; col++) {
+      const ry = startY + col * (tileH + gapY);
+      ctx.fillStyle = tilePalette[(row * 3 + col) % tilePalette.length];
+      ctx.fillRect(rx, ry, tileW, tileH);
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 2.5;
+      ctx.strokeRect(rx, ry, tileW, tileH);
+    }
+  }
+
+  // Cute white ladders connecting columns
+  ctx.strokeStyle = '#ffffff';
+  ctx.lineWidth = 4;
+  [
+    [startX + tileW, startY + 115],
+    [startX + tileW * 2 + gapX, startY + 225],
+    [startX + tileW * 3 + gapX * 2, startY + 140],
+  ].forEach(([lx, ly]) => {
+    ctx.beginPath();
+    ctx.moveTo(lx, ly);
+    ctx.lineTo(lx + gapX, ly);
+    ctx.moveTo(lx, ly + 22);
+    ctx.lineTo(lx + gapX, ly + 22);
+    ctx.moveTo(lx + gapX * 0.35, ly);
+    ctx.lineTo(lx + gapX * 0.35, ly + 22);
+    ctx.moveTo(lx + gapX * 0.65, ly);
+    ctx.lineTo(lx + gapX * 0.65, ly + 22);
+    ctx.stroke();
+  });
+
+  return finalizeColorTexture(canvas, anisotropy);
+}
+
 export function createCrosswalkTexture(anisotropy: number): THREE.CanvasTexture {
   const [canvas, ctx] = makeCanvas(256, 128);
   ctx.fillStyle = '#64748b';
